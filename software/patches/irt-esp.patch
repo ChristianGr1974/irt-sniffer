@@ -1,0 +1,568 @@
+diff --git a/src/MyESP.cpp b/src/MyESP.cpp
+index 60fd992..05c351e 100644
+--- a/src/MyESP.cpp
++++ b/src/MyESP.cpp
+@@ -8,6 +8,8 @@
+  */
+ 
+ #include "MyESP.h"
++#include <Hash.h>
++#include <base64.h>
+ #include "irt.h"
+ #include "ems_utils.h"
+ 
+@@ -1903,7 +1905,6 @@ bool MyESP::_fs_loadConfig() {
+ 
+     JsonObject general = doc["general"];
+     _general_password  = strdup(general["password"] | MYESP_HTTP_PASSWORD);
+-    _ws->setAuthentication("admin", _general_password);
+     _general_hostname   = strdup(general["hostname"]);
+     _general_log_events = general["log_events"] | false;
+     _general_log_ip     = strdup(general["log_ip"] | "");
+@@ -2618,14 +2619,13 @@ void MyESP::_sendCustomStatus() {
+         (_web_callback_f)(root);
+     }
+ 
+-    char   buffer[MYESP_JSON_MAXSIZE_LARGE];
+-    size_t len = serializeJson(root, buffer);
+-
+-#ifdef MYESP_DEBUG
+-    myDebug("_sendCustomStatus() sending: %s\n", buffer);
+-#endif
+-
+-    _ws->textAll(buffer, len);
++    // heap buffer: the document grew with the iRT values and raw table, too big for the stack
++    size_t                        len    = measureJson(root);
++    AsyncWebSocketMessageBuffer * buffer = _ws->makeBuffer(len);
++    if (buffer) {
++        serializeJson(root, (char *)buffer->get(), len + 1);
++        _ws->textAll(buffer);
++    }
+ }
+ 
+ // send system status via ws
+@@ -2721,6 +2721,27 @@ void MyESP::_printScanResult(int networksFound) {
+ }
+ 
+ // set up web server
++// Login for the web interface: GET /login with a Basic Authorization header sets a cookie,
++// the web socket, /history and /update accept that cookie. No WWW-Authenticate challenge is ever sent,
++// so browsers (Safari on iOS in particular) never pop up their own login dialog.
++// The token depends on password and chip, so it survives restarts and dies with a password change.
++static String _authToken() {
++    return sha1(String(_general_password ? _general_password : "") + ":" + String(ESP.getChipId()));
++}
++
++// request->authenticate() never accepts Basic with core 2.6.3: its base64 length check counts newline
++// slack that the encoder does not write. So compare the header ourselves.
++static bool _basicOk(AsyncWebServerRequest * request) {
++    AsyncWebHeader * h = request->getHeader("Authorization");
++    return h && h->value() == "Basic " + base64::encode(String(MYESP_HTTP_USERNAME ":") + (_general_password ? _general_password : ""), false);
++}
++
++static bool _authed(AsyncWebServerRequest * request) {
++    if (_basicOk(request)) return true;
++    AsyncWebHeader * cookie = request->getHeader("Cookie");
++    return cookie && cookie->value().indexOf("irtauth=" + _authToken()) >= 0;
++}
++
+ void MyESP::_webserver_setup() {
+     _ws->onEvent(std::bind(&MyESP::_onWsEvent,
+                            this,
+@@ -2730,6 +2751,7 @@ void MyESP::_webserver_setup() {
+                            std::placeholders::_4,
+                            std::placeholders::_5,
+                            std::placeholders::_6));
++    _ws->setFilter(_authed); // without login the request falls through to 404
+     _webServer->addHandler(_ws);
+ 
+     _webServer->onNotFound([](AsyncWebServerRequest * request) {
+@@ -2747,7 +2769,7 @@ void MyESP::_webserver_setup() {
+ #ifdef MYESP_DEBUG
+ 								myESP.myDebug_P(PSTR("[UPDATE] index %d len %d final %d"), (int)index, (int)len, (int)final);
+ #endif
+-                       if (!request->authenticate(MYESP_HTTP_USERNAME, _general_password)) {
++                       if (!_authed(request)) {
+                            return;
+                        }
+                        if (!index) {
+@@ -2793,48 +2815,31 @@ void MyESP::_webserver_setup() {
+                        }
+                    });
+ 
+-    _webServer->on("/fonts/glyphicons-halflings-regular.woff", HTTP_GET, [](AsyncWebServerRequest * request) {
+-        AsyncWebServerResponse * response =
+-            request->beginResponse_P(200, "font/woff", glyphicons_halflings_regular_woff_gz, glyphicons_halflings_regular_woff_gz_len);
+-        response->addHeader("Content-Encoding", "gzip");
+-        request->send(response);
+-    });
+-    _webServer->on("/css/required.css", HTTP_GET, [](AsyncWebServerRequest * request) {
+-        AsyncWebServerResponse * response = request->beginResponse_P(200, "text/css", required_css_gz, required_css_gz_len);
+-        response->addHeader("Content-Encoding", "gzip");
+-        request->send(response);
+-    });
+-    _webServer->on("/js/required.js", HTTP_GET, [](AsyncWebServerRequest * request) {
+-        AsyncWebServerResponse * response = request->beginResponse_P(200, "text/javascript", required_js_gz, required_js_gz_len);
+-        response->addHeader("Content-Encoding", "gzip");
+-        request->send(response);
+-    });
+-    _webServer->on("/js/myesp.js", HTTP_GET, [](AsyncWebServerRequest * request) {
+-        AsyncWebServerResponse * response = request->beginResponse_P(200, "text/javascript", myesp_js_gz, myesp_js_gz_len);
+-        response->addHeader("Content-Encoding", "gzip");
+-        request->send(response);
+-    });
+-
+     _webServer->on("/index.html", HTTP_GET, [](AsyncWebServerRequest * request) {
+         AsyncWebServerResponse * response = request->beginResponse_P(200, "text/html", index_html_gz, index_html_gz_len);
+         response->addHeader("Content-Encoding", "gzip");
+         request->send(response);
+     });
+ 
+-    _webServer->on("/myesp.html", HTTP_GET, [](AsyncWebServerRequest * request) {
+-        AsyncWebServerResponse * response = request->beginResponse_P(200, "text/html", myesp_html_gz, myesp_html_gz_len);
+-        response->addHeader("Content-Encoding", "gzip");
+-        request->send(response);
+-    });
+-
+     _webServer->on("/login", HTTP_GET, [](AsyncWebServerRequest * request) {
+         //IPAddress     address  = request->client()->remoteIP();
+         //static String remoteIP = (String)address[0] + "." + (String)address[1] + "." + (String)address[2] + "." + (String)address[3];
+ 
+-        if (!request->authenticate(MYESP_HTTP_USERNAME, _general_password)) {
+-            return request->requestAuthentication();
++        if (!_basicOk(request)) {
++            return request->send(401, "text/plain", "Unauthorized");
++        }
++        AsyncWebServerResponse * response = request->beginResponse(200, "text/plain", "Success");
++        response->addHeader("Set-Cookie", "irtauth=" + _authToken() + "; Path=/; Max-Age=31536000; SameSite=Strict");
++        request->send(response);
++    });
++
++    _webServer->on("/api/boiler", HTTP_GET, [](AsyncWebServerRequest * request) { api_boiler_send(request); }); // read only, no login
++
++    _webServer->on("/history", HTTP_GET, [](AsyncWebServerRequest * request) {
++        if (!_authed(request)) {
++            return request->send(401, "text/plain", "Unauthorized");
+         }
+-        request->send(200, "text/plain", "Success");
++        irt_history_send(request);
+     });
+ 
+     _webServer->rewrite("/", "/index.html");
+diff --git a/src/MyESP.h b/src/MyESP.h
+index 71336e5..7ff4448 100644
+--- a/src/MyESP.h
++++ b/src/MyESP.h
+@@ -49,16 +49,8 @@ extern struct rst_info resetInfo;
+ #define OTA_PORT 8266
+ #endif
+ 
+-// web files
+-// reference libs
+-#include "webh/glyphicons-halflings-regular.woff.gz.h"
+-#include "webh/required.css.gz.h"
+-#include "webh/required.js.gz.h"
+-
+-// custom stuff
++// web interface: one gzipped page with inlined JS and CSS, built by software/webui/build.js
+ #include "webh/index.html.gz.h"
+-#include "webh/myesp.html.gz.h"
+-#include "webh/myesp.js.gz.h"
+ 
+ #define MYESP_CONFIG_FILE "/myesp.json"
+ #define MYESP_CUSTOMCONFIG_FILE "/customconfig.json"
+@@ -99,7 +91,7 @@ extern struct rst_info resetInfo;
+ #define MQTT_QUEUE_MAX_SIZE 50              // Size of the MQTT queue
+ #define MQTT_PUBLISH_WAIT 750               // time in ms before sending MQTT messages
+ #define MQTT_PUBLISH_MAX_RETRY 4            // max retries for giving up on publishing
+-#define MYESP_JSON_MAXSIZE_LARGE 2000       // for large Dynamic json files - https://arduinojson.org/v6/assistant/
++#define MYESP_JSON_MAXSIZE_LARGE 3000       // for large Dynamic json files - https://arduinojson.org/v6/assistant/
+ #define MYESP_JSON_MAXSIZE_MEDIUM 800       // for medium Dynamic json files - https://arduinojson.org/v6/assistant/
+ #define MYESP_JSON_MAXSIZE_SMALL 200        // for smaller Static json documents - https://arduinojson.org/v6/assistant/
+ 
+diff --git a/src/ems-esp.cpp b/src/ems-esp.cpp
+index 6e5c944..a68825f 100644
+--- a/src/ems-esp.cpp
++++ b/src/ems-esp.cpp
+@@ -329,6 +329,8 @@ void showInfo() {
+         myDebug_P(PSTR("  System service code: %s (%d)"), EMS_Boiler.serviceCodeChar, EMS_Boiler.serviceCode);
+     }
+ 
++    irt_values_print();
++
+     // UBAParametersMessage
+     _renderIntValue("Heating temperature setting on the boiler", "C", EMS_Boiler.heating_temp);
+ //    _renderIntValue("Boiler circuit pump modulation max power", "%", EMS_Boiler.pump_mod_max);
+@@ -598,12 +600,10 @@ void publishSensorValues() {
+ }
+ 
+ // publish Boiler data via MQTT
+-void publishEMSValues_boiler() {
+-    const size_t        capacity = JSON_OBJECT_SIZE(41); // must recalculate if more objects addded https://arduinojson.org/v6/assistant/
+-    DynamicJsonDocument doc(capacity);
+-    JsonObject          rootBoiler = doc.to<JsonObject>();
+-
+-    char s[20]; // for formatting strings
++// boiler values with the keys of MQTT boiler_data, shared by MQTT and GET /api/boiler.
++// Unknown values are left out (MQTT) and filled with null by the API.
++static void boilerDataJson(JsonObject rootBoiler) {
++    char s[20]; // for formatting strings, ArduinoJson copies them
+ /*
+     if (EMS_Boiler.wWComfort == EMS_VALUE_UBAParameterWW_wwComfort_Hot) {
+         rootBoiler["wWComfort"] = "Hot";
+@@ -613,7 +613,7 @@ void publishEMSValues_boiler() {
+         rootBoiler["wWComfort"] = "Intelligent";
+     }
+ */
+-    if (EMS_Boiler.wWSelTemp != EMS_VALUE_INT_NOTSET) {
++    if (EMS_Boiler.wWSelTemp != EMS_VALUE_INT_NOTSET && EMS_Boiler.wWSelTemp) { // 0: nothing received yet
+         rootBoiler["wWSelTemp"] = EMS_Boiler.wWSelTemp / 10;
+     }
+ //    if (EMS_Boiler.wWDesinfectTemp != EMS_VALUE_INT_NOTSET) {
+@@ -726,6 +726,14 @@ void publishEMSValues_boiler() {
+         rootBoiler["ServiceCode"]       = EMS_Boiler.serviceCodeChar;
+         rootBoiler["ServiceCodeNumber"] = EMS_Boiler.serviceCode;
+     }
++    irt_values_mqtt(rootBoiler);
++}
++
++void publishEMSValues_boiler() {
++    const size_t        capacity = JSON_OBJECT_SIZE(41); // must recalculate if more objects addded https://arduinojson.org/v6/assistant/
++    DynamicJsonDocument doc(capacity);
++    JsonObject          rootBoiler = doc.to<JsonObject>();
++    boilerDataJson(rootBoiler);
+ 
+     myDebugLog("Publishing boiler data via MQTT");
+     myESP.mqttPublish(TOPIC_BOILER_DATA, doc);
+@@ -740,6 +748,31 @@ void publishEMSValues_boiler() {
+     }
+ }
+ 
++// GET /api/boiler: read only, no login, for other dashboards. Documented in software/README.md.
++void api_boiler_send(AsyncWebServerRequest * request) {
++    static const char * const keys[] = {"selFlowTemp", "selBurnPow", "curFlowTemp", "retTemp", "wWCurTmp", "wWSelTemp", "outdoorTemp",
++                                         "wWActivated", "wWHeat", "burnGas", "heatPmp", "fanWork", "ignWork", "heating_temp",
++                                         "ServiceCode", "ServiceCodeNumber"};
++    DynamicJsonDocument doc(1536);
++    JsonObject          root = doc.to<JsonObject>();
++    root["uptime"]           = millis() / 1000;
++    JsonObject bus           = root.createNestedObject("bus");
++    bus["connected"]         = ems_getBusConnected();
++    bus["rx"]                = EMS_Sys_Status.emsRxPgks;
++    bus["crcErrors"]         = EMS_Sys_Status.emxCrcErr;
++    JsonObject boiler        = root.createNestedObject("boiler");
++    boilerDataJson(boiler);
++    for (const char * k : keys)
++        if (!boiler.containsKey(k)) boiler[k] = nullptr;
++    irt_values_nulls(boiler);
++
++    AsyncResponseStream * response = request->beginResponseStream("application/json");
++    response->addHeader("Access-Control-Allow-Origin", "*");
++    response->addHeader("Cache-Control", "no-store");
++    serializeJson(doc, *response);
++    request->send(response);
++}
++
+ // handle the thermostat values
+ void publishEMSValues_thermostat() {
+     StaticJsonDocument<MYESP_JSON_MAXSIZE_MEDIUM> doc;
+@@ -2119,9 +2152,16 @@ void WebCallback(JsonObject root) {
+         if (EMS_Boiler.selFlowTemp != EMS_VALUE_INT_NOTSET)
+             boiler["b7"] = EMS_Boiler.selFlowTemp;
+ 
+-        if (EMS_Boiler.retTemp < EMS_VALUE_USHORT_NOTSET)
++        if (EMS_Boiler.extTemp > EMS_VALUE_SHORT_NOTSET)
+             boiler["b8"] = (float)EMS_Boiler.extTemp / 10;
+ 
++        if (EMS_Boiler.wWSelTemp != EMS_VALUE_INT_NOTSET && EMS_Boiler.wWSelTemp)
++            boiler["b9"] = EMS_Boiler.wWSelTemp / 10;
++
++        irt_values_json(root.createNestedArray("irt"));
++        char raw[400];
++        irt_raw_values(raw, sizeof(raw));
++        root["raw"] = raw;
+     } else {
+         boiler["ok"] = false;
+     }
+@@ -2387,6 +2427,7 @@ void setup() {
+ //
+ void loop() {
+     myESP.loop(); // handle telnet, mqtt, wifi etc
++    irt_history_loop();
+ 
+     // get Dallas Sensor readings every 2 seconds
+     static uint32_t last_check = 0;
+diff --git a/src/irt.cpp b/src/irt.cpp
+index b14a4e5..dac919e 100644
+--- a/src/irt.cpp
++++ b/src/irt.cpp
+@@ -254,6 +254,211 @@ void irt_mark_in_sync(_IRT_RxTelegram *msg)
+ 	EMS_Sys_Status.emsTxCapable = true;
+ }
+ 
++/*
++ * Newly decoded iRT values (see software/iRT-Protokoll.md in irt-sniffer).
++ * One row per telegram type. Each row feeds the web dashboard (label and unit
++ * come from here), the MQTT topic boiler_data and the telnet "info" output.
++ * Several rows may share a type. A new type is one more row; a new kind of decoding is one more case in
++ * irt_value_text()/irt_values_update().
++ */
++enum { IRT_K_SETPOINT, IRT_K_NUM, IRT_K_COUNT, IRT_K_COUNT_INV, IRT_K_PHASE, IRT_K_STARTS_TOTAL };
++
++struct _IRT_Field {
++	uint8_t      type;  // telegram type, value is data[1] (set) or data[4] (get)
++	uint8_t      kind;
++	bool         sure;  // false: decoding is likely but not confirmed
++	const char * key;   // MQTT and JSON key
++	const char * label; // shown in the web interface
++	const char * unit;
++};
++
++static const _IRT_Field irt_fields[] = {
++	{0x01, IRT_K_SETPOINT, true, "rcFlowSetTemp", "Vorlauf-Soll vom Regler", "°C"},
++	{0x97, IRT_K_PHASE, false, "burnPhase", "Betriebsphase", ""},
++	{0xAB, IRT_K_STARTS_TOTAL, true, "burnStarts", "Brennerstarts gesamt", ""},
++	{0xAB, IRT_K_COUNT, true, "burnStartsSinceBoot", "Brennerstarts seit Neustart", ""},
++	{0xAA, IRT_K_COUNT_INV, false, "burnMinSinceBoot", "Brennerlaufzeit seit Neustart", "min"},
++	{0xC9, IRT_K_NUM, false, "cycleLockMin", "Taktsperre Restzeit", "min"},
++	{0x81, IRT_K_NUM, true, "heatMaxTemp", "Max. Kesseltemperatur (Knopf)", "°C"},
++	{0x90, IRT_K_NUM, true, "heatKnobRaw", "Heizungsknopf Rohwert", ""},
++};
++#define IRT_FIELDS (sizeof(irt_fields) / sizeof(irt_fields[0]))
++
++static int16_t  irt_field_raw[IRT_FIELDS];   // last raw byte, -1 = not seen yet
++static uint32_t irt_field_count[IRT_FIELDS]; // counters: sum of deltas since boot
++
++// Burner starts total, 24 bit: F0011D (high), F0011C (middle), 0xAB (low byte).
++// The RC35 reads F0011C/D only now and then, so the carry out of 0xAB is added here
++// until F0011C catches up. The total never runs backwards. 0 = not known yet.
++static uint32_t irt_starts_total;
++
++static int16_t irt_status_value(uint32_t msg) {
++	for (uint16_t i = 0; i < global_status_full_in_use; i++)
++		if (global_status_full_msg[i] == msg) return global_status_full_data[i];
++	return -1;
++}
++
++static void irt_starts_update(uint8_t low, uint8_t delta) {
++	if (irt_starts_total) irt_starts_total += delta;
++	int16_t hi = irt_status_value(0xF0011D), mid = irt_status_value(0xF0011C);
++	if (hi < 0 || mid < 0) return;
++	uint32_t bus = ((uint32_t)hi << 16) | ((uint32_t)mid << 8) | low;
++	if (bus > irt_starts_total) irt_starts_total = bus;
++}
++
++static bool irt_has_value(uint8_t i) {
++	return irt_field_raw[i] >= 0 && (irt_fields[i].kind != IRT_K_STARTS_TOTAL || irt_starts_total);
++}
++
++static void irt_values_reset() {
++	for (uint8_t i = 0; i < IRT_FIELDS; i++) {
++		irt_field_raw[i]   = -1;
++		irt_field_count[i] = 0;
++	}
++	irt_starts_total = 0;
++}
++
++// the 8 bit counters wrap after 256, so add up the deltas ourselves
++// ponytail: a jump of more than 10 is treated as a glitch and only re-bases the counter
++static void irt_values_update(uint8_t type, uint8_t value) {
++	for (uint8_t i = 0; i < IRT_FIELDS; i++) {
++		if (irt_fields[i].type != type) continue;
++		int16_t last = irt_field_raw[i];
++		if (last == value) continue;
++		uint8_t k     = irt_fields[i].kind;
++		uint8_t delta = k == IRT_K_COUNT_INV ? (uint8_t)(last - value) : (uint8_t)(value - last);
++		if (last < 0 || delta > 10) delta = 0;
++		if (k == IRT_K_COUNT || k == IRT_K_COUNT_INV) irt_field_count[i] += delta;
++		if (k == IRT_K_STARTS_TOTAL) irt_starts_update(value, delta);
++		irt_field_raw[i] = value;
++		ems_Device_add_flags(EMS_DEVICE_UPDATE_FLAG_BOILER);
++	}
++}
++
++// text for values that are not plain numbers, NULL if the value is a number
++static const char * irt_value_text(uint8_t i, char * buf) {
++	uint8_t raw = irt_field_raw[i];
++	if (irt_fields[i].kind == IRT_K_SETPOINT && raw == 0) return "Warmwasservorrang";
++	if (irt_fields[i].kind != IRT_K_PHASE) return NULL;
++	switch (raw) {
++	case 0x00: return "aus";
++	case 0x80: return "Start Heizung";
++	case 0x84: return "Start Warmwasser";
++	case 0x03: return "Heizbetrieb (Flamme)";
++	case 0x07: return "Warmwasserbetrieb (Flamme)";
++	case 0x04: return "Nachlauf Warmwasser";
++	}
++	sprintf(buf, "0x%02X", raw);
++	return buf;
++}
++
++static uint32_t irt_value_number(uint8_t i) {
++	uint8_t k = irt_fields[i].kind;
++	if (k == IRT_K_STARTS_TOTAL) return irt_starts_total;
++	return (k == IRT_K_COUNT || k == IRT_K_COUNT_INV) ? irt_field_count[i] : (uint32_t)irt_field_raw[i];
++}
++
++// web dashboard: [{t,k,l,u,v,s}], text values are copied into the document
++void irt_values_json(JsonArray list) {
++	char buf[8];
++	for (uint8_t i = 0; i < IRT_FIELDS; i++) {
++		if (!irt_has_value(i)) continue;
++		JsonObject o = list.createNestedObject();
++		o["t"]       = irt_fields[i].type;
++		o["k"]       = irt_fields[i].key;
++		o["l"]       = irt_fields[i].label;
++		o["u"]       = irt_fields[i].unit;
++		const char * text = irt_value_text(i, buf);
++		if (text) o["v"] = (char *)text; else o["v"] = irt_value_number(i);
++		o["s"] = irt_fields[i].sure;
++	}
++}
++
++// MQTT boiler_data: key: value
++void irt_values_mqtt(JsonObject root) {
++	char buf[8];
++	for (uint8_t i = 0; i < IRT_FIELDS; i++) {
++		if (!irt_has_value(i)) continue;
++		const char * text = irt_value_text(i, buf);
++		if (text) root[irt_fields[i].key] = (char *)text; else root[irt_fields[i].key] = irt_value_number(i);
++	}
++}
++
++// GET /api/boiler: every row, null while unknown
++void irt_values_nulls(JsonObject root) {
++	for (uint8_t i = 0; i < IRT_FIELDS; i++)
++		if (!root.containsKey(irt_fields[i].key)) root[irt_fields[i].key] = nullptr;
++}
++
++// telnet "info"
++void irt_values_print() {
++	char buf[8];
++	for (uint8_t i = 0; i < IRT_FIELDS; i++) {
++		if (!irt_has_value(i)) continue;
++		const char * text = irt_value_text(i, buf);
++		if (text) myDebug("  %s: %s%s", irt_fields[i].label, text, irt_fields[i].sure ? "" : " (vermutet)");
++		else myDebug("  %s: %lu %s%s", irt_fields[i].label, (unsigned long)irt_value_number(i), irt_fields[i].unit, irt_fields[i].sure ? "" : " (vermutet)");
++	}
++}
++
++// all seen telegram types with their last value, like "log j": "01:26 97:03 F0011B:5A"
++void irt_raw_values(char * out, size_t size) {
++	char buf[12];
++	out[0] = '\0';
++	for (uint16_t i = 0; i < global_status_full_in_use; i++) {
++		uint32_t m = global_status_full_msg[i];
++		if ((m >> 16) == 0xF0) sprintf(buf, "%06X:%02X ", m, global_status_full_data[i]);
++		else sprintf(buf, "%02X:%02X ", m >> 16, global_status_full_data[i]);
++		strlcat(out, buf, size);
++	}
++}
++
++/*
++ * Temperature history for the web chart: one sample every 2 minutes, the last
++ * 24 hours, kept in RAM (gone after a restart). Served as is on /history.
++ * Channels: flow, boiler flow setpoint, return, warm water, outside, flow
++ * setpoint from the controller (0x01). Whole °C, -128 = no value.
++ */
++#define IRT_HIST_STEP 120
++#define IRT_HIST_LEN (24 * 3600 / IRT_HIST_STEP)
++#define IRT_HIST_CH 6
++static struct {
++	uint16_t step, len, count, head, age; // head: next slot, age: seconds since the newest sample
++	int8_t   v[IRT_HIST_LEN][IRT_HIST_CH];
++} __attribute__((packed)) irt_hist = {IRT_HIST_STEP, IRT_HIST_LEN, 0, 0, 0, {}};
++static uint32_t irt_hist_last;
++
++static int8_t irt_hist_deci(int32_t v) {
++	return (int8_t)constrain((v + (v < 0 ? -5 : 5)) / 10, -127, 127);
++}
++
++void irt_history_loop() {
++	uint32_t now = millis();
++	if (now - irt_hist_last < IRT_HIST_STEP * 1000UL) return;
++	irt_hist_last = now;
++	int8_t * v = irt_hist.v[irt_hist.head];
++	v[0] = EMS_Boiler.curFlowTemp < EMS_VALUE_USHORT_NOTSET ? irt_hist_deci(EMS_Boiler.curFlowTemp) : -128;
++	v[1] = EMS_Boiler.selFlowTemp < EMS_VALUE_INT_NOTSET ? (int8_t)constrain(EMS_Boiler.selFlowTemp, 0, 127) : -128;
++	v[2] = EMS_Boiler.retTemp < EMS_VALUE_USHORT_NOTSET ? irt_hist_deci(EMS_Boiler.retTemp) : -128;
++	v[3] = EMS_Boiler.wWCurTmp < EMS_VALUE_USHORT_NOTSET ? irt_hist_deci(EMS_Boiler.wWCurTmp) : -128;
++	v[4] = EMS_Boiler.extTemp > EMS_VALUE_SHORT_NOTSET ? irt_hist_deci(EMS_Boiler.extTemp) : -128;
++	v[5] = irt_field_raw[0] > 0 ? (int8_t)constrain(irt_field_raw[0], 0, 127) : -128; // irt_fields[0] is 0x01, 0 = warm water priority
++	irt_hist.head = (irt_hist.head + 1) % IRT_HIST_LEN;
++	if (irt_hist.count < IRT_HIST_LEN) irt_hist.count++;
++}
++
++void irt_history_send(AsyncWebServerRequest * request) {
++	irt_hist.age = (millis() - irt_hist_last) / 1000;
++	AsyncWebServerResponse * response =
++	    request->beginResponse("application/octet-stream", sizeof(irt_hist), [](uint8_t * buf, size_t max, size_t index) -> size_t {
++		    size_t n = std::min(max, sizeof(irt_hist) - index);
++		    memcpy(buf, (const uint8_t *)&irt_hist + index, n);
++		    return n;
++	    });
++	response->addHeader("Cache-Control", "no-store");
++	request->send(response);
++}
++
+ uint8_t irt_convert_raw_temp_to_real(uint8_t raw_in) {
+ 
+ 	if (raw_in >= 62) return raw_in;
+@@ -579,7 +784,8 @@ uint8_t irt_handle_0xA6(_IRT_RxTelegram *msg, uint8_t *data, uint8_t length)
+ 	// return temp
+ 	/* A6 A5 F0 1E 1C */
+ 	/* A6 ?? ?? cc ww */
+-	EMS_Boiler.retTemp = (irt_convert_raw_temp_to_real(data[4]) * 10);
++	// raw 0x00 means no return sensor (GB122), which would otherwise read as 8 C
++	EMS_Boiler.retTemp = data[4] ? (irt_convert_raw_temp_to_real(data[4]) * 10) : EMS_VALUE_USHORT_NOTSET;
+ 	ems_Device_add_flags(EMS_DEVICE_UPDATE_FLAG_BOILER);
+ 	return 0;
+ }
+@@ -697,6 +903,12 @@ uint8_t irt_handleMsg(_IRT_RxTelegram *msg, uint8_t *data, uint8_t length)
+ 	EMS_Sys_Status.emsRxPgks++;
+ 
+ 	irt_update_status(msg, data, length);
++	irt_values_update(data[0], (data[0] & 0x80) ? data[4] : data[1]);
++	// set 0x00 from the RC35: warm water setpoint, plain °C (RC35 54 °C = 0x36, 57 °C = 0x39)
++	if (data[0] == 0x00 && data[1] < 100) {
++		EMS_Boiler.wWSelTemp = data[1] * 10;
++		ems_Device_add_flags(EMS_DEVICE_UPDATE_FLAG_BOILER);
++	}
+ 
+ 	if (EMS_Sys_Status.emsLogging == EMS_SYS_LOGGING_RAW) irt_dumpBuffer("irt_raw: ", data, length);
+ 
+@@ -1466,6 +1678,7 @@ void irt_init()
+ 	IRT_Sys_Status.last_flow_update = 0;
+ 	IRT_Sys_Status.cur_set_burner_power = 0;
+ 
++	irt_values_reset();
+ 	irt_setup_flowtemp_pid();
+ 	updateFlowTempTimer.attach(60, irt_doFlowTempTicker); // update requested flow temp
+ }
+diff --git a/src/irt.h b/src/irt.h
+index ee5a813..ce1fe8c 100644
+--- a/src/irt.h
++++ b/src/irt.h
+@@ -13,6 +13,7 @@
+ #include <Arduino.h>
+ #include <list> // std::list
+ #include "pid.h"
++#include <ArduinoJson.h>
+ 
+ // clang-format on
+ 
+@@ -359,3 +360,14 @@ void ems_setLogging(_EMS_SYS_LOGGING loglevel, bool silent = false);
+ 
+ void ems_setWarmWaterTemp(uint8_t temperature);
+ bool ems_getBoilerEnabled();
++
++// newly decoded iRT values, table in irt.cpp
++void irt_values_json(JsonArray list);
++void irt_values_mqtt(JsonObject root);
++void irt_values_print();
++void irt_raw_values(char * out, size_t size);
++class AsyncWebServerRequest;
++void irt_history_loop();
++void irt_history_send(AsyncWebServerRequest * request);
++void irt_values_nulls(JsonObject root);
++void api_boiler_send(AsyncWebServerRequest * request); // ems-esp.cpp

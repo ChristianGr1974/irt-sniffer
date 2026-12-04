@@ -1,0 +1,4 @@
+[submodule "software/IRT-ESP"]
+	path = software/IRT-ESP
+	url = https://github.com/Victor-Mo/IRT-ESP.git
+	ignore = dirty

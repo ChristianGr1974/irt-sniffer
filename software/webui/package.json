@@ -1,0 +1,16 @@
+{
+  "name": "irt-esp-webui",
+  "private": true,
+  "description": "Weboberfläche für IRT-ESP (Preact), wird gzip-komprimiert in die Firmware eingebettet",
+  "scripts": {
+    "build": "node build.js",
+    "emulator": "node build.js && node emulator.js",
+    "test": "node build.js && node test.js"
+  },
+  "devDependencies": {
+    "esbuild": "0.24.2",
+    "preact": "10.25.4",
+    "ws": "8.18.0",
+    "playwright-core": "1.49.1"
+  }
+}
