@@ -12,7 +12,7 @@ Entwickelt und getestet an einem **Buderus Logamax plus GB122-19 mit UBA1.5 und 
 
 - **Nur lesen:** Die Schaltung hat keinen Sendezweig. Sie kann den Bus physisch nicht beeinflussen.
 - **Galvanisch getrennt:** Ein isolierter DC/DC-Wandler und ein Optokoppler trennen Bus und Wemos.
-- **Werte:** Vorlauf, Warmwasser, Außentemperatur, die Sollwerte vom Regler, Brennerphase, Brennerstarts gesamt, Taktsperre, die am Kessel eingestellte Maximaltemperatur und weitere. Was über die einzelnen Telegramme bekannt ist, steht in [software/iRT-Protokoll.md](software/iRT-Protokoll.md).
+- **Werte:** Vorlauf, Warmwasser, Außentemperatur, die Sollwerte vom Regler, Brennerphase, Brennerstarts und Betriebsstunden gesamt, Taktsperre, die am Kessel eingestellte Maximaltemperatur und weitere. Was über die einzelnen Telegramme bekannt ist, steht in [software/iRT-Protokoll.md](software/iRT-Protokoll.md).
 - **Weboberfläche** mit Anlagenschema, Live-Werten und 24-Stunden-Verlauf; **JSON** unter `GET /api/boiler`; **MQTT** für Hausautomation.
 
 ## Aufbau des Repos

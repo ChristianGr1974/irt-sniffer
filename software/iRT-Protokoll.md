@@ -98,15 +98,15 @@ Nach dem Entfernen von Echo und Inversion ergibt das diese Teiltelegramme:
 | 0x07 | 0xCC im Heizbetrieb, 0x00 während der Speicherladung | Brenneranforderung, bestätigt. Warmwasser regelt der Kessel selbst. |
 | 0x82 | 00 aus, 04 Heizanforderung, 84 Brenner und Heizung, 35/B5/B1 Warmwasser, 10 Nachlauf Warmwasser | Status-Bits wie im Wiki, bestätigt |
 | 0xAB | +1 bei jedem der vier Brennerstarts (02 → 05) | **Brennerstarts**, unteres Byte, bestätigt |
-| 0xAA | −1 etwa jede Minute, aber nur während der Brenner läuft (FC → F0) | **Brennerlaufzeit in Minuten**, invertiert (Einerkomplement), unteres Byte. Sehr wahrscheinlich. |
+| 0xAA | −1 etwa jede Minute, aber nur während der Brenner läuft (FC → F0). Läuft von FF bis 01, die 00 wird übersprungen. | **Brennerlaufzeit in Minuten**, abwärts zählend, unterster Teil. Bestätigt, siehe Betriebsstunden. |
 | 0xC9 | Nach dem Brennerstart 0x0A, danach −1 pro Minute bis 01. Der nächste Start kam erst, als 01 erreicht war, obwohl das RC35 schon um 12:22 mehr Wärme angefordert hatte (Start 12:28:55). | **Taktsperre, Restzeit in Minuten** (10 min). Wahrscheinlich. |
 | 0x97 | 00 aus, 80 Start Heizung, 84 Start Warmwasser, 03 Brenner läuft (Heizung), 07 Brenner läuft (Warmwasser), 04 Nachlauf nach Warmwasser | **Betriebsphase** des Brenners. Bit 7 Startphase, Bit 2 Warmwasser, Bits 0–1 Flamme. Wahrscheinlich. |
-| 0x83 | AA → 01 → 00 beim Start. Während der Speicherladung gleichmäßig von FF auf 08 fallend, während der Speicher von 0x30 auf 0x36 steigt. | Vermutlich Leistung oder Modulation der Warmwasserladung. Offen. |
-| 0x84 | 0x55 während der Brenner angefordert ist oder läuft, sonst 0x57 | Bit 1 = Brenner aus. Offen. |
-| 0x96 | 0x67 im Ruhezustand und im Heizbetrieb, 00 ab Start oder Warmwasser, 0xC8 kurz nach der Speicherladung | offen |
+| 0x83 | AA bei Anforderung, 01 mit der Flamme, nach etwa 35 s 00. Im Heizbetrieb bleibt es 00. Nur während der Speicherladung FF, und es fällt erst, wenn der Vorlauf in die Nähe seiner Grenze (etwa 80 °C) kommt; dann im Mittel um 0x45. | **Brennerleistung bei der Speicherladung**, vom Kessel selbst geregelt (FF = voll). Wahrscheinlich. |
+| 0x84 | 0x55 während der Brenner angefordert ist oder läuft, sonst 0x57 (48 h bestätigt) | Bit 1 = Brenner aus. Bringt gegenüber 0x82 und 0x97 nichts Neues. |
+| 0x96 | 0x67 in Ruhe und im Heizbetrieb, 00 ab Anforderung bis etwa eine Minute nach dem Zünden (wechselt im selben Moment wie C9 von 0A auf 09) und während der ganzen Speicherladung, 0xC8 im Nachlauf danach | offen |
 | 0xA3 | 06/04 beim Start, 53 „-H“, 5B „=H“, 07 „0y“, 00 „0A“ | Anzeigecode, bestätigt |
 | 0xA6 | immer 0x00 | Der GB122 liefert keinen Rücklauf. IRT-ESP zeigt daraus fälschlich 8 °C. |
-| 0x78 | wechselt laufend zwischen 00, 06 und 07 | vermutlich ein Zähler oder Index, offen |
+| 0x78 | wechselt laufend zwischen 00, 06 und 07, in 48 h ohne Bezug zu Brenner, Pumpe oder Warmwasser | vermutlich ein Index, unter dem das RC35 reihum etwas sendet. Offen. |
 | 0x81 | 0x37, Heizungsknopf am Kessel von knapp 5 auf 7: 0x46, zurück: 0x38 | **Maximale Kesseltemperatur Heizung in °C** (55 → 70 → 56), bestätigt |
 | 0x90 | 0x70, beim selben Test 0xA8, zurück 0x72 | **Rohwert des Heizungsknopfs**, etwa 24 je Skalenstrich. 0x81 ≈ 0x90 / 4 + 27. Bestätigt. |
 | 0x73, 0x8A | konstant (0x52, 0xBC) | offen |
@@ -115,7 +115,7 @@ Nach dem Entfernen von Echo und Inversion ergibt das diese Teiltelegramme:
 
 **Absoluter Brennerstart-Zähler (bestätigt):** Das RC35 zeigt im Infomenü „Brennerstart 624396“ = 0x09870C. Zur selben Zeit lief auf dem Bus `AB:0C`, kurz darauf `0D`, dazu `F0 01 1D` = 0x09 und `F0 01 1C` = 0x87. Daraus folgt: **Brennerstarts = F0011D · 65536 + F0011C · 256 + AB.** Die oberen Bytes liest das RC35 nur selten. Läuft AB über, bevor F0011C neu gelesen wird, muss man den Übertrag selbst addieren.
 
-**Betriebsstunden (offen):** Das RC35 zeigt 23579 h 34 min = 1414774 min = 0x159676. `F0 01 1F` = 0x15 passt zum obersten Byte, `F0 01 1E` = 0xAC aber nicht zu 0x96. AA stand zur selben Zeit auf 0xDC. Zum Klären braucht es zwei Ablesungen am RC35 im Abstand einiger Brennerminuten, jeweils mit gleichzeitigem Mitschnitt.
+**Betriebsstunden (bestätigt):** Im 48-Stunden-Mitschnitt (04.–06.12.2026) lief AA viermal von 01 auf FF über, und jedes Mal stieg `F0 01 1E` in derselben Sekunde um eins (AC → AD → AE → AF → B0). Zwischen zwei Überläufen brannte die Flamme rund 270 Minuten, AA zählt also Brennerminuten, und zwar 255 je Schritt, weil die 00 fehlt. Daraus folgt: **Brennerlaufzeit in Minuten = (F0011F · 256 + F0011E) · 255 + (0xFF − AA).** Probe mit der Ablesung am RC35 (23579 h 34 min = 1414774 min, dazu F0011F = 0x15, F0011E = 0xAC, AA = 0xDC): 5548 · 255 + 35 = 1414775. Das passt auf eine Minute.
 
 ## Beim ersten Mitschnitt prüfen
 

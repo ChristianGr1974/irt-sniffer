@@ -546,7 +546,7 @@ function Dashboard() {
             {live.irt && live.irt.length > 0 && (
                 <div class="tiles mini">
                     {live.boiler && live.boiler.b3 != null && <Tile label={"Leistungs\u00adanforderung Regler"} value={live.boiler.b3} unit="%" color={1} nobar />}
-                    {live.irt.filter((x) => !IN_PLANT.includes(x.k)).map((x) => x.k === 'heatKnobRaw' ? <KnobTile raw={x.v} /> : <Tile label={x.l} value={x.v} unit={x.u} color={IRT_COLOR[x.u] || 3} guess={!x.s} />)}
+                    {live.irt.filter((x) => !IN_PLANT.includes(x.k)).map((x) => x.k === 'heatKnobRaw' ? <KnobTile raw={x.v} /> : x.k === 'burnMinTotal' ? <Tile label={x.l} value={Math.floor(x.v / 60)} unit="h" color={4} /> : <Tile label={x.l} value={x.v} unit={x.u} color={IRT_COLOR[x.u] || 3} guess={!x.s} />)}
                 </div>
             )}
             {GROUPS.slice(2).map(([key, title, model, values]) => {
@@ -565,7 +565,7 @@ function Dashboard() {
 }
 
 // Typen, die die Firmware von Victor-Mo schon länger auswertet (Kommentare der Handler in irt.cpp)
-const OLD_TYPES = { '00': 'Warmwasser-Soll vom RC35 (°C)', '05': 'Warmwasser an/aus', '07': 'Brennerleistung-Soll', '82': 'Brennerstatus', '8A': 'Außenfühler', '90': 'Betrieb/Wartung', '93': 'Kesselpumpe', A3: 'Displaycode', A4: 'Vorlauf', A6: 'Rücklauf (00 = kein Fühler)', A8: 'Warmwasser', AC: 'Warmwasser-Soll', F0011C: 'Brennerstarts gesamt, mittleres Byte (unteres ist AB)', F0011D: 'Brennerstarts gesamt, oberes Byte', F0011E: 'Betriebsminuten? (ungeklärt)', F0011F: 'Betriebsminuten, oberes Byte? (ungeklärt)', F00561: 'Max. Kesseltemperatur, wie 81 (°C)' };
+const OLD_TYPES = { '00': 'Warmwasser-Soll vom RC35 (°C)', '05': 'Warmwasser an/aus', '07': 'Brennerleistung-Soll', '82': 'Brennerstatus', '8A': 'Außenfühler', '90': 'Betrieb/Wartung', '93': 'Kesselpumpe', A3: 'Displaycode', A4: 'Vorlauf', A6: 'Rücklauf (00 = kein Fühler)', A8: 'Warmwasser', AC: 'Warmwasser-Soll', F0011C: 'Brennerstarts gesamt, mittleres Byte (unteres ist AB)', F0011D: 'Brennerstarts gesamt, oberes Byte', F0011E: 'Brennerlaufzeit gesamt, mittleres Byte (×255 min, unteres ist AA)', F0011F: 'Brennerlaufzeit gesamt, oberes Byte', F00561: 'Max. Kesseltemperatur, wie 81 (°C)' };
 const hex = (n) => n.toString(16).toUpperCase().padStart(2, '0');
 
 function Raw() {

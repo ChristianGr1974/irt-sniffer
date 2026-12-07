@@ -88,7 +88,7 @@ curl -s http://irt-esp.local/api/boiler   # oder die IP-Adresse des Wemos
  "boiler":{"selFlowTemp":55,"selBurnPow":80,"curFlowTemp":52,"retTemp":null,"wWCurTmp":49,"wWSelTemp":54,
   "outdoorTemp":2,"wWActivated":"on","wWHeat":"off","burnGas":"on","heatPmp":"on","fanWork":null,"ignWork":null,
   "heating_temp":null,"ServiceCode":null,"ServiceCodeNumber":null,"rcFlowSetTemp":39,"burnPhase":"Heizbetrieb (Flamme)",
-  "burnStarts":624399,"burnStartsSinceBoot":3,"burnMinSinceBoot":41,"cycleLockMin":0}}
+  "burnStarts":624399,"burnMinTotal":1414775,"burnStartsSinceBoot":3,"burnMinSinceBoot":41,"cycleLockMin":0}}
 ```
 
 | Schlüssel | Bedeutung | Einheit |
@@ -104,10 +104,12 @@ curl -s http://irt-esp.local/api/boiler   # oder die IP-Adresse des Wemos
 | `wWActivated`, `wWHeat`, `burnGas`, `heatPmp`, `fanWork`, `ignWork` | Zustände | `"on"` / `"off"` |
 | `burnPhase` | Betriebsphase als Text, unbekannte Werte als `"0x.."` (vermutet) | |
 | `burnStarts` | Brennerstarts gesamt, wie im Infomenü des RC35 | |
-| `burnStartsSinceBoot`, `burnMinSinceBoot` | Brennerstarts und Brennerlaufzeit seit dem Neustart des Wemos (Laufzeit vermutet) | –, min |
+| `burnMinTotal` | Brennerlaufzeit gesamt, wie „Betriebsstunden“ im RC35 | min |
+| `burnStartsSinceBoot`, `burnMinSinceBoot` | Brennerstarts und Brennerlaufzeit seit dem Neustart des Wemos | –, min |
 | `cycleLockMin` | Restzeit der Taktsperre (vermutet) | min |
 | `heatMaxTemp` | Maximale Kesseltemperatur Heizung, eingestellt mit dem linken Knopf am Kessel | °C |
 | `heatKnobRaw` | Rohwert dieses Knopfs (etwa 24 je Skalenstrich) | |
+| `wwPowRaw` | Brennerleistung während der Speicherladung, Rohwert (FF = voll, sonst 00). Vermutet. | |
 | `heating_temp`, `ServiceCode`, `ServiceCodeNumber` | aus der Original-Firmware, beim iRT meist `null` | |
 
 Neue Werte aus `irt_fields` in `irt.cpp` erscheinen hier und in MQTT von selbst.

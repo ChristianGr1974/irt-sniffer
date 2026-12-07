@@ -37,7 +37,7 @@ function irtCycle() {
         const [ph] = PHASES[step % PHASES.length];
         raw['97'] = ph;
         if (ph & 0x80) { raw.AB = (raw.AB + 1) & 0xFF; starts++; }
-        if (ph & 0x03) { raw.AA = (raw.AA - 1) & 0xFF; minutes++; }
+        if (ph & 0x03) { raw.AA = raw.AA === 1 ? 0xFF : raw.AA - 1; if (raw.AA === 0xFF) raw.F0011E++; minutes++; }
         raw.C9 = ph === 0x00 && raw.C9 === 0 ? 0x0A : Math.max(0, raw.C9 - 1);
         raw['01'] = ph & 0x04 ? 0x00 : 0x26 + (step % 3) * 4;
     }
@@ -47,10 +47,12 @@ function irtCycle() {
         { t: 0x97, k: 'burnPhase', l: 'Betriebsphase', u: '', v: phase, s: false },
         { t: 0xAB, k: 'burnStarts', l: 'Brennerstarts gesamt', u: '', v: 0x09870C + starts, s: true },
         { t: 0xAB, k: 'burnStartsSinceBoot', l: 'Brennerstarts seit Neustart', u: '', v: starts, s: true },
-        { t: 0xAA, k: 'burnMinSinceBoot', l: 'Brennerlaufzeit seit Neustart', u: 'min', v: minutes, s: false },
+        { t: 0xAA, k: 'burnMinTotal', l: 'Brennerlaufzeit gesamt', u: 'min', v: ((raw.F0011F << 8) | raw.F0011E) * 255 + 0xFF - raw.AA, s: true },
+        { t: 0xAA, k: 'burnMinSinceBoot', l: 'Brennerlaufzeit seit Neustart', u: 'min', v: minutes, s: true },
         { t: 0xC9, k: 'cycleLockMin', l: 'Taktsperre Restzeit', u: 'min', v: raw.C9, s: false },
         { t: 0x81, k: 'heatMaxTemp', l: 'Max. Kesseltemperatur (Knopf)', u: '°C', v: raw['81'], s: true },
         { t: 0x90, k: 'heatKnobRaw', l: 'Heizungsknopf Rohwert', u: '', v: raw['90'], s: true },
+        { t: 0x83, k: 'wwPowRaw', l: 'Leistung Speicherladung (Rohwert)', u: '', v: raw['83'], s: false },
     ];
     const hex = (n, w) => n.toString(16).toUpperCase().padStart(w, '0');
     return { irt, raw: Object.keys(raw).sort().map((k) => k + ':' + hex(raw[k], 2)).join(' ') };

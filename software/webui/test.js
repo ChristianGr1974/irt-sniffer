@@ -41,7 +41,7 @@ emu.stdout.on('data', (d) => (log += d));
   ok(await pg.locator('table.raw tbody tr').count() >= 10 && await pg.isVisible('td:has-text("F0011B")'), 'Rohwerte: Tabelle mit allen Typen inklusive F0');
   ok(await pg.isVisible('td:has-text("Betriebsphase")') && await pg.isVisible('td:has-text("Warmwasser-Soll vom RC35")'), 'Rohwerte: bekannte Typen mit Bedeutung');
   await go('#/system'); await pg.waitForTimeout(800);
-  ok(await pg.isVisible('text=Laufzeit') && await pg.isVisible('text=DC:4F'), 'System: Status mit Laufzeit, MAC');
+  ok(await pg.isVisible('text=Laufzeit') && await pg.isVisible('text=02:00:00:00:00:01'), 'System: Status mit Laufzeit, MAC');
 
   await go('#/wlan'); await pg.click('text=Suchen'); await pg.waitForTimeout(1800);
   ok(await pg.locator('#ssids option').count() === 3, 'WLAN: Suche liefert 3 Netze');
@@ -99,7 +99,7 @@ emu.stdout.on('data', (d) => (log += d));
   ok(log.includes('[update]'), 'POST /update');
   const api = await fetch('http://localhost:8080/api/boiler');
   const j = await api.json();
-  ok(api.status === 200 && api.headers.get('access-control-allow-origin') === '*' && !api.headers.get('www-authenticate') && typeof j.boiler.burnStarts === 'number' && 'retTemp' in j.boiler && j.bus.connected === true && j.boiler.wWSelTemp === 54, 'GET /api/boiler ohne Login, mit CORS');
+  ok(api.status === 200 && api.headers.get('access-control-allow-origin') === '*' && !api.headers.get('www-authenticate') && typeof j.boiler.burnStarts === 'number' && j.boiler.burnMinTotal >= 1414775 && 'retTemp' in j.boiler && j.bus.connected === true && j.boiler.wWSelTemp === 54, 'GET /api/boiler ohne Login, mit CORS');
   ok(challenges.length === 0, 'Kein Browser-Login-Dialog (nie WWW-Authenticate) ' + challenges.join(' '));
   emu.kill();
   process.exit(failed ? 1 : 0);
