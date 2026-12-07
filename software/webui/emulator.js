@@ -52,7 +52,9 @@ function irtCycle() {
         { t: 0xC9, k: 'cycleLockMin', l: 'Taktsperre Restzeit', u: 'min', v: raw.C9, s: false },
         { t: 0x81, k: 'heatMaxTemp', l: 'Max. Kesseltemperatur (Knopf)', u: '°C', v: raw['81'], s: true },
         { t: 0x90, k: 'heatKnobRaw', l: 'Heizungsknopf Rohwert', u: '', v: raw['90'], s: true },
-        { t: 0x83, k: 'wwPowRaw', l: 'Leistung Speicherladung (Rohwert)', u: '', v: raw['83'], s: false },
+        { t: 0xA3, k: 'displayText', l: 'Anzeige am Kessel', u: '', v: raw['97'] & 0x04 ? 'Normaler Warmwasserbetrieb' : raw['97'] & 0x03 ? 'Normaler Heizbetrieb' : 'Betriebsbereit, wartet auf Anforderung', s: true },
+        { t: 0xA3, k: 'displayFault', l: 'Störung', u: '', v: 'nein', s: true },
+        { t: 0x83, k: 'burnModRaw', l: 'Brennerleistung über Minimum (Rohwert)', u: '', v: raw['83'], s: false },
     ];
     const hex = (n, w) => n.toString(16).toUpperCase().padStart(w, '0');
     return { irt, raw: Object.keys(raw).sort().map((k) => k + ':' + hex(raw[k], 2)).join(' ') };

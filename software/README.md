@@ -109,7 +109,9 @@ curl -s http://irt-esp.local/api/boiler   # oder die IP-Adresse des Wemos
 | `cycleLockMin` | Restzeit der Taktsperre (vermutet) | min |
 | `heatMaxTemp` | Maximale Kesseltemperatur Heizung, eingestellt mit dem linken Knopf am Kessel | °C |
 | `heatKnobRaw` | Rohwert dieses Knopfs (etwa 24 je Skalenstrich) | |
-| `wwPowRaw` | Brennerleistung während der Speicherladung, Rohwert (FF = voll, sonst 00). Vermutet. | |
+| `displayText` | Text zur Anzeige am Kessel (0xA3) laut GB122-Anleitung, z. B. „Brennerintervallschaltung (10 min ab Brennerstart)“. Der Code selbst steht in `ServiceCode`. | |
+| `displayFault` | `true`, wenn die Anzeige eine Störung meldet (erstes Zeichen 2–9 oder E). Die Weboberfläche zeigt dann oben eine Warnung. | |
+| `burnModRaw` | Brennerleistung über der Mindestleistung, Rohwert 0–255. Beim GB122-19 grob 9,7 kW + Wert/255 · 9,3 kW (00 = Stufe 1, FF = 19 kW). Direkt nach dem Start kurz AA, dann oft 01: das sind Marken, keine Leistung. Vermutet. | |
 | `heating_temp`, `ServiceCode`, `ServiceCodeNumber` | aus der Original-Firmware, beim iRT meist `null` | |
 
 Neue Werte aus `irt_fields` in `irt.cpp` erscheinen hier und in MQTT von selbst.

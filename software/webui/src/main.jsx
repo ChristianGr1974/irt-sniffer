@@ -272,12 +272,24 @@ function Tile({ label, value, unit, color, guess, nobar }) {
 
 // Linien für alle °C-Werte der ersten Gruppe, als schlichtes SVG.
 const IRT_COLOR = { '°C': 2, min: 4, '': 3 };
-const IN_PLANT = ['rcFlowSetTemp', 'burnPhase']; // stehen im Anlagenschema
+const IN_PLANT = ['rcFlowSetTemp', 'burnPhase', 'displayFault']; // stehen im Anlagenschema oder als Warnung oben
 
 // Heizungsknopf am Kessel, Stellung 1–10 aus iRT 0x90. Kalibriert: 112/114 ≈ knapp vor 5, 168 ≈ 7.
 // Skala wie am Gerät: 1 bei etwa 7 Uhr, 10 bei etwa 5 Uhr, 5 und 6 oben.
-function KnobTile({ raw }) {
-    const pos = typeof raw === 'number' ? Math.round(Math.min(10, Math.max(1, raw / 24)) * 10) / 10 : null;
+// Vorlauftemperatur je Knopfstellung 1–10 laut GB122-Anleitung (Tab. 4); die Stellung folgt aus 0x81 per Interpolation.
+const KNOB_TEMPS = [40, 45, 50, 56, 62, 68, 75, 80, 85, 90];
+const knobPos = (t) => {
+    if (typeof t !== 'number') return null;
+    if (t <= KNOB_TEMPS[0]) return 1;
+    const i = KNOB_TEMPS.findIndex((x) => x >= t);
+    if (i < 0) return 10;
+    return Math.round((i + (t - KNOB_TEMPS[i - 1]) / (KNOB_TEMPS[i] - KNOB_TEMPS[i - 1])) * 10) / 10;
+};
+
+const irtValue = (live, k) => ((live.irt || []).find((x) => x.k === k) || {}).v;
+
+function KnobTile({ temp }) {
+    const pos = knobPos(temp);
     const ang = (p) => -150 + ((p - 1) / 9) * 300;
     const at = (p, r) => { const a = (ang(p) * Math.PI) / 180; return [Math.sin(a) * r, -Math.cos(a) * r]; };
     return (
@@ -542,11 +554,12 @@ function Dashboard() {
     if (!live) return <Card title="Dashboard"><Wait /></Card>;
     return (
         <>
+            {irtValue(live, 'displayFault') === 'ja' && <div class="banner err">Störung am Kessel: {irtValue(live, 'displayText')}</div>}
             {live.boiler && live.boiler.ok && <Plant live={live} />}
             {live.irt && live.irt.length > 0 && (
                 <div class="tiles mini">
                     {live.boiler && live.boiler.b3 != null && <Tile label={"Leistungs\u00adanforderung Regler"} value={live.boiler.b3} unit="%" color={1} nobar />}
-                    {live.irt.filter((x) => !IN_PLANT.includes(x.k)).map((x) => x.k === 'heatKnobRaw' ? <KnobTile raw={x.v} /> : x.k === 'burnMinTotal' ? <Tile label={x.l} value={Math.floor(x.v / 60)} unit="h" color={4} /> : <Tile label={x.l} value={x.v} unit={x.u} color={IRT_COLOR[x.u] || 3} guess={!x.s} />)}
+                    {live.irt.filter((x) => !IN_PLANT.includes(x.k)).map((x) => x.k === 'heatKnobRaw' ? <KnobTile temp={irtValue(live, 'heatMaxTemp')} /> : x.k === 'burnMinTotal' ? <Tile label={x.l} value={Math.floor(x.v / 60)} unit="h" color={4} /> : <Tile label={x.l} value={x.v} unit={x.u} color={IRT_COLOR[x.u] || 3} guess={!x.s} />)}
                 </div>
             )}
             {GROUPS.slice(2).map(([key, title, model, values]) => {

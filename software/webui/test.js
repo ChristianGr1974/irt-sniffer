@@ -30,7 +30,7 @@ emu.stdout.on('data', (d) => (log += d));
   ok(await pg.isVisible('.plant svg') && await pg.isVisible('.plant text:has-text("Kessel")') && await pg.isVisible('.plant .tag:has-text("Vorlauf")'), 'Dashboard: Anlagenschema mit Kessel und Vorlauf');
   ok(!(await pg.isVisible('text=Rücklauf')), 'Dashboard: kein Rücklauf ohne b6');
   ok(await pg.isVisible('text=Brennerstarts seit Neustart') && await pg.isVisible('text=Brennerstarts gesamt') && await pg.locator('.plant text.phase').count() === 1, 'Dashboard: neu entschlüsselte Werte aus der Firmware');
-  ok(/^4,7/.test(await pg.locator('.knobtile .val').innerText()), 'Dashboard: Heizungsknopf als Stellung 1–10');
+  ok(/^3,8/.test(await pg.locator('.knobtile .val').innerText()), 'Dashboard: Heizungsknopf als Stellung 1–10 nach Tabelle der Anleitung');
   ok(await pg.locator('.knobtile line.tick').count() === 10 && await pg.locator('.knobtile .kmark').count() === 1, 'Dashboard: Heizungsknopf mit Skala und Zeiger');
   ok(await pg.evaluate(() => [...document.querySelectorAll('.tiles.mini .tile')].every((t) => t.scrollWidth <= t.clientWidth + 1)), 'Dashboard: Beschriftungen der kleinen Kacheln laufen nicht über');
   ok(await pg.locator('.plant text:has-text("Brennerleistung")').count() === 0 && /Flamme (an|aus)/.test(await pg.locator('.plant text.flamestate').textContent()) && await pg.isVisible('.tile:has-text("anforderung Regler")'), 'Dashboard: Flamme statt Brennerleistung, Anforderung als Kachel');

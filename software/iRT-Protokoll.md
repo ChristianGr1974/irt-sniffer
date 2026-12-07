@@ -70,7 +70,7 @@ Nach dem Entfernen von Echo und Inversion ergibt das diese Teiltelegramme:
 | 0x8A | Get | Außenfühler am Kessel (NTC 10k, z. B. 0x80 ≈ 25 °C, 0xB2 ≈ 7 °C, 0xD3 ≈ −7 °C) | ja |
 | 0x90 | Get | Wiki: Knopf für maximale Heizwassertemperatur (40 °C→0x15 … 90 °C→0xEA). Code: 0xCF normal, 0xFF Wartung. **Widersprüchlich.** | nur Sync |
 | 0x93 | Get | Pumpe: 0x00 läuft, 0xFF aus | ja |
-| 0xA3 | Get | Anzeigecode (z. B. „-H“, „=H“). Bit 7 = Störung, Bits 6–3 Zeichen 1, Bits 2–0 Zeichen 2 | ja |
+| 0xA3 | Get | Anzeigecode (z. B. „-H“, „=H“). Bit 7 = Störung, Bits 6–3 Zeichen 1 (0–9, A = „-“, B = „=“), Bits 2–0 Zeichen 2 in der Reihenfolge A C F H L P U Y (F und P aus der GB122-Anleitung ergänzt). Bedeutungen siehe unten. | ja |
 | 0xA4 | Get | Vorlauftemperatur. Rohwert nicht linear, siehe Tabelle im Wiki. | ja |
 | 0xA6 | Get | Rücklauftemperatur * | ja |
 | 0xA8 | Get | Warmwassertemperatur * | ja |
@@ -101,7 +101,7 @@ Nach dem Entfernen von Echo und Inversion ergibt das diese Teiltelegramme:
 | 0xAA | −1 etwa jede Minute, aber nur während der Brenner läuft (FC → F0). Läuft von FF bis 01, die 00 wird übersprungen. | **Brennerlaufzeit in Minuten**, abwärts zählend, unterster Teil. Bestätigt, siehe Betriebsstunden. |
 | 0xC9 | Nach dem Brennerstart 0x0A, danach −1 pro Minute bis 01. Der nächste Start kam erst, als 01 erreicht war, obwohl das RC35 schon um 12:22 mehr Wärme angefordert hatte (Start 12:28:55). | **Taktsperre, Restzeit in Minuten** (10 min). Wahrscheinlich. |
 | 0x97 | 00 aus, 80 Start Heizung, 84 Start Warmwasser, 03 Brenner läuft (Heizung), 07 Brenner läuft (Warmwasser), 04 Nachlauf nach Warmwasser | **Betriebsphase** des Brenners. Bit 7 Startphase, Bit 2 Warmwasser, Bits 0–1 Flamme. Wahrscheinlich. |
-| 0x83 | AA bei Anforderung, 01 mit der Flamme, nach etwa 35 s 00. Im Heizbetrieb bleibt es 00. Nur während der Speicherladung FF, und es fällt erst, wenn der Vorlauf in die Nähe seiner Grenze (etwa 80 °C) kommt; dann im Mittel um 0x45. | **Brennerleistung bei der Speicherladung**, vom Kessel selbst geregelt (FF = voll). Wahrscheinlich. |
+| 0x83 | AA bei Anforderung, 01 mit der Flamme, nach etwa 35 s 00. Im Heizbetrieb mit dem Regler „Heizleistung“ auf 1–2 bleibt es 00/01. Während der Speicherladung FF, es fällt erst, wenn der Vorlauf in die Nähe seiner Grenze (etwa 80 °C) kommt (Mittel über die Ladung 88,6). Mit dem Regler auf 5 lief der Start AA → 70 → 66 → 00 statt AA → 01 → 00 (07.12.2026, 13:49). | **Brennerleistung über der Mindestleistung** (00 = Mindestleistung, FF = voll). Gaszähler passt grob zu 9,7 kW + Wert/255 · 9,3 kW (Heizen 10,2–10,7 statt 9,7 kW, Laden 12,1–12,5 statt 12,9 kW). Der Regler „Heizleistung“ begrenzt nur das Heizen; seine Stellung selbst erscheint nirgends am Bus. Wahrscheinlich. |
 | 0x84 | 0x55 während der Brenner angefordert ist oder läuft, sonst 0x57 (48 h bestätigt) | Bit 1 = Brenner aus. Bringt gegenüber 0x82 und 0x97 nichts Neues. |
 | 0x96 | 0x67 in Ruhe und im Heizbetrieb, 00 ab Anforderung bis etwa eine Minute nach dem Zünden (wechselt im selben Moment wie C9 von 0A auf 09) und während der ganzen Speicherladung, 0xC8 im Nachlauf danach | offen |
 | 0xA3 | 06/04 beim Start, 53 „-H“, 5B „=H“, 07 „0y“, 00 „0A“ | Anzeigecode, bestätigt |
@@ -116,6 +116,16 @@ Nach dem Entfernen von Echo und Inversion ergibt das diese Teiltelegramme:
 **Absoluter Brennerstart-Zähler (bestätigt):** Das RC35 zeigt im Infomenü „Brennerstart 624396“ = 0x09870C. Zur selben Zeit lief auf dem Bus `AB:0C`, kurz darauf `0D`, dazu `F0 01 1D` = 0x09 und `F0 01 1C` = 0x87. Daraus folgt: **Brennerstarts = F0011D · 65536 + F0011C · 256 + AB.** Die oberen Bytes liest das RC35 nur selten. Läuft AB über, bevor F0011C neu gelesen wird, muss man den Übertrag selbst addieren.
 
 **Betriebsstunden (bestätigt):** Im 48-Stunden-Mitschnitt (04.–06.12.2026) lief AA viermal von 01 auf FF über, und jedes Mal stieg `F0 01 1E` in derselben Sekunde um eins (AC → AD → AE → AF → B0). Zwischen zwei Überläufen brannte die Flamme rund 270 Minuten, AA zählt also Brennerminuten, und zwar 255 je Schritt, weil die 00 fehlt. Daraus folgt: **Brennerlaufzeit in Minuten = (F0011F · 256 + F0011E) · 255 + (0xFF − AA).** Probe mit der Ablesung am RC35 (23579 h 34 min = 1414774 min, dazu F0011F = 0x15, F0011E = 0xAC, AA = 0xDC): 5548 · 255 + 35 = 1414775. Das passt auf eine Minute.
+
+## Aus der GB122-Anleitung
+
+Montage- und Wartungsanweisung Logamax plus GB122-11/19/24/24K, Ausgabe 03/2003.
+
+**Anzeigecodes (Kap. 8, Typ 0xA3):** 0A Brennerintervallschaltung (10 min ab Brennerstart, das ist die Taktsperre in 0xC9), 0C wartet auf Dreiwegeventil oder Pumpe, 0H bereit, 0L erste Sicherheitszeit beim Start, 0U Vor- oder Nachspülzeit des Gebläses, 0Y Vorlauf auf Einstellwert, -A Schornsteinfegerbetrieb, -H Heizbetrieb, -Y Servicebetrieb, =H Warmwasserbetrieb. Störungen beginnen mit 2–9 oder E (z. B. 6A Brenner hat nicht gezündet). Die vollständige Liste steht in `irt_display_text()` in der Firmware.
+
+**Heizungsknopf (Tab. 4):** Stellung 1–10 entspricht 40, 45, 50, 56, 62, 68, 75, 80, 85, 90 °C. Gemessen an 0x81: 55 °C bei „knapp vor 5“ (laut Tabelle 3,8), 70 °C bei „etwa 7“ (laut Tabelle 6,3). Die Weboberfläche rechnet die Stellung über diese Tabelle aus 0x81.
+
+**Heizleistung (Tab. 5, GB122-19):** Regler in der 2. Bedienebene, Stufe 1–10 = 9,7; 10,7; 11,8; 12,8; 13,8; 14,9; 15,9; 16,9; 18,0; 19,0 kW (±5 %), Werk 6. Gilt nur für den Heizbetrieb. Ein **gezogener** Jumper neben dem „11 kW“-Symbol begrenzt auf 11 kW und macht den Regler wirkungslos (für Außenwandanschluss). Die Stellung des Reglers erscheint nicht am Bus, sie wirkt aber auf 0x83.
 
 ## Beim ersten Mitschnitt prüfen
 

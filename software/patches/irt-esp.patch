@@ -293,10 +293,10 @@ index 6e5c944..a68825f 100644
      // get Dallas Sensor readings every 2 seconds
      static uint32_t last_check = 0;
 diff --git a/src/irt.cpp b/src/irt.cpp
-index b14a4e5..6b5c994 100644
+index b14a4e5..4c9ec76 100644
 --- a/src/irt.cpp
 +++ b/src/irt.cpp
-@@ -254,6 +254,233 @@ void irt_mark_in_sync(_IRT_RxTelegram *msg)
+@@ -254,6 +254,282 @@ void irt_mark_in_sync(_IRT_RxTelegram *msg)
  	EMS_Sys_Status.emsTxCapable = true;
  }
  
@@ -307,7 +307,7 @@ index b14a4e5..6b5c994 100644
 + * Several rows may share a type. A new type is one more row; a new kind of decoding is one more case in
 + * irt_value_text()/irt_values_update().
 + */
-+enum { IRT_K_SETPOINT, IRT_K_NUM, IRT_K_COUNT, IRT_K_COUNT_INV, IRT_K_PHASE, IRT_K_STARTS_TOTAL, IRT_K_RUNTIME_TOTAL };
++enum { IRT_K_SETPOINT, IRT_K_NUM, IRT_K_COUNT, IRT_K_COUNT_INV, IRT_K_PHASE, IRT_K_STARTS_TOTAL, IRT_K_RUNTIME_TOTAL, IRT_K_DISPLAY, IRT_K_FAULT };
 +
 +struct _IRT_Field {
 +	uint8_t      type;  // telegram type, value is data[1] (set) or data[4] (get)
@@ -328,7 +328,9 @@ index b14a4e5..6b5c994 100644
 +	{0xC9, IRT_K_NUM, false, "cycleLockMin", "Taktsperre Restzeit", "min"},
 +	{0x81, IRT_K_NUM, true, "heatMaxTemp", "Max. Kesseltemperatur (Knopf)", "°C"},
 +	{0x90, IRT_K_NUM, true, "heatKnobRaw", "Heizungsknopf Rohwert", ""},
-+	{0x83, IRT_K_NUM, false, "wwPowRaw", "Leistung Speicherladung (Rohwert)", ""},
++	{0xA3, IRT_K_DISPLAY, true, "displayText", "Anzeige am Kessel", ""},
++	{0xA3, IRT_K_FAULT, true, "displayFault", "Störung", ""},
++	{0x83, IRT_K_NUM, false, "burnModRaw", "Brennerleistung über Minimum (Rohwert)", ""},
 +};
 +#define IRT_FIELDS (sizeof(irt_fields) / sizeof(irt_fields[0]))
 +
@@ -402,9 +404,55 @@ index b14a4e5..6b5c994 100644
 +	}
 +}
 +
++char irt_getDisplayCode1(uint8_t status);
++char irt_getDisplayCode2(uint8_t status);
++
++// display codes from the GB122 manual (Montage- und Wartungsanweisung 03/2003, chapter 8)
++static const char * irt_display_text(char c1, char c2) {
++	static const struct { char c1, c2; const char * text; } codes[] = {
++		{'0', 'A', "Brennerintervallschaltung (10 min ab Brennerstart)"}, {'0', 'C', "Wartet auf Dreiwegeventil oder Pumpe"},
++		{'0', 'H', "Betriebsbereit, wartet auf Anforderung"}, {'0', 'L', "Erste Sicherheitszeit beim Brennerstart"},
++		{'0', 'U', "Vor- oder Nachspülzeit des Gebläses"}, {'0', 'y', "Vorlauftemperatur auf Einstellwert"},
++		{'-', 'A', "Schornsteinfegerbetrieb"}, {'-', 'H', "Normaler Heizbetrieb"}, {'-', 'y', "Servicebetrieb"},
++		{'=', 'H', "Normaler Warmwasserbetrieb"},
++		{'2', 'C', "Sicherheitssensor über 100 °C"}, {'2', 'F', "Sicherheitssensor und Vorlauffühler mehr als 15 K auseinander"},
++		{'2', 'P', "Temperaturanstieg am Sicherheitssensor zu groß"}, {'3', 'C', "Luftvolumenstrom: Steckverbindung oder Kabelbruch"},
++		{'4', 'A', "Vorlauffühler über 100 °C"}, {'4', 'C', "F2 Sicherung oder Abgasfühler hat angesprochen"},
++		{'4', 'F', "Sicherheitssensor über 100 °C"}, {'4', 'H', "Systemfehler (möglich: tropfender Wasserhahn)"},
++		{'4', 'L', "Kurzschluss am Sicherheitssensor"}, {'4', 'P', "Loser Kontakt oder Defekt am Sicherheitssensor"},
++		{'4', 'U', "Kurzschluss am Vorlauffühler"}, {'4', 'y', "Loser Kontakt oder Defekt am Vorlauffühler"},
++		{'5', 'C', "Abgeschaltet nach Stecken oder Ziehen eines Service-Tools"},
++		{'6', 'A', "Brenner hat nicht gezündet (keine Ionisation, F1)"}, {'6', 'C', "Ionisation ohne Flamme"},
++		{'6', 'H', "Flamme nach dem Öffnen des Gasventils ausgefallen"}, {'6', 'L', "Flamme während der Heizphase ausgefallen"},
++		{'7', 'A', "Unter- oder Überspannung im UBA"}, {'7', 'C', "Netz unterbrochen oder Reset zu kurz gedrückt"},
++		{'7', 'F', "F3 Sicherung oder Systemfehler im UBA"}, {'7', 'H', "Spannungsspitzen im UBA"}, {'7', 'L', "Zeitfehler im UBA"},
++		{'8', 'y', "Externer Kontakt oder Gasdruck zu niedrig"}, {'9', 'A', "Systemfehler"}, {'9', 'C', "Falscher Kabelanschluss am KIM"},
++		{'9', 'F', "Systemfehler (UBA defekt)"}, {'9', 'H', "Systemfehler (UBA defekt)"}, {'9', 'P', "Systemfehler (UBA defekt)"},
++		{'9', 'L', "Kabel an der Gasarmatur oder im UBA nicht fest"}, {'9', 'U', "KIM defekt"},
++		{'E', 'P', "Nicht kompatibler UBA"},
++	};
++	for (uint8_t i = 0; i < sizeof(codes) / sizeof(codes[0]); i++)
++		if (codes[i].c1 == c1 && codes[i].c2 == c2) return codes[i].text;
++	if (c1 == 'E') return "Systemfehler im UBA";
++	return NULL;
++}
++
++// fault: bit 7 set, or first character 2-9 or E
++static bool irt_display_fault(uint8_t raw) {
++	char c1 = irt_getDisplayCode1(raw);
++	return (raw & 0x80) || (c1 >= '2' && c1 <= '9') || c1 == 'E';
++}
++
 +// text for values that are not plain numbers, NULL if the value is a number
 +static const char * irt_value_text(uint8_t i, char * buf) {
 +	uint8_t raw = irt_field_raw[i];
++	if (irt_fields[i].kind == IRT_K_FAULT) return irt_display_fault(raw) ? "ja" : "nein";
++	if (irt_fields[i].kind == IRT_K_DISPLAY) {
++		const char * text = irt_display_text(irt_getDisplayCode1(raw), irt_getDisplayCode2(raw));
++		if (text) return text;
++		sprintf(buf, "0x%02X", raw);
++		return buf;
++	}
 +	if (irt_fields[i].kind == IRT_K_SETPOINT && raw == 0) return "Warmwasservorrang";
 +	if (irt_fields[i].kind != IRT_K_PHASE) return NULL;
 +	switch (raw) {
@@ -447,6 +495,7 @@ index b14a4e5..6b5c994 100644
 +	char buf[8];
 +	for (uint8_t i = 0; i < IRT_FIELDS; i++) {
 +		if (!irt_has_value(i)) continue;
++		if (irt_fields[i].kind == IRT_K_FAULT) { root[irt_fields[i].key] = irt_display_fault(irt_field_raw[i]); continue; }
 +		const char * text = irt_value_text(i, buf);
 +		if (text) root[irt_fields[i].key] = (char *)text; else root[irt_fields[i].key] = irt_value_number(i);
 +	}
@@ -530,7 +579,20 @@ index b14a4e5..6b5c994 100644
  uint8_t irt_convert_raw_temp_to_real(uint8_t raw_in) {
  
  	if (raw_in >= 62) return raw_in;
-@@ -579,7 +806,8 @@ uint8_t irt_handle_0xA6(_IRT_RxTelegram *msg, uint8_t *data, uint8_t length)
+@@ -527,10 +803,10 @@ char irt_getDisplayCode2(uint8_t status) {
+ 	switch (status) {
+ 		case 0: return 'A'; break;
+ 		case 1: return 'C'; break;
+-		case 2: return '2'; break; // ??
++		case 2: return 'F'; break; // the manual's letters A C F H L P U Y fill the 8 values in order
+ 		case 3: return 'H'; break;
+ 		case 4: return 'L'; break;
+-		case 5: return '5'; break; // ??
++		case 5: return 'P'; break;
+ 		case 6: return 'U'; break;
+ 		case 7: return 'y'; break; // ??
+ 	}
+@@ -579,7 +855,8 @@ uint8_t irt_handle_0xA6(_IRT_RxTelegram *msg, uint8_t *data, uint8_t length)
  	// return temp
  	/* A6 A5 F0 1E 1C */
  	/* A6 ?? ?? cc ww */
@@ -540,7 +602,7 @@ index b14a4e5..6b5c994 100644
  	ems_Device_add_flags(EMS_DEVICE_UPDATE_FLAG_BOILER);
  	return 0;
  }
-@@ -697,6 +925,12 @@ uint8_t irt_handleMsg(_IRT_RxTelegram *msg, uint8_t *data, uint8_t length)
+@@ -697,6 +974,12 @@ uint8_t irt_handleMsg(_IRT_RxTelegram *msg, uint8_t *data, uint8_t length)
  	EMS_Sys_Status.emsRxPgks++;
  
  	irt_update_status(msg, data, length);
@@ -553,7 +615,7 @@ index b14a4e5..6b5c994 100644
  
  	if (EMS_Sys_Status.emsLogging == EMS_SYS_LOGGING_RAW) irt_dumpBuffer("irt_raw: ", data, length);
  
-@@ -1466,6 +1700,7 @@ void irt_init()
+@@ -1466,6 +1749,7 @@ void irt_init()
  	IRT_Sys_Status.last_flow_update = 0;
  	IRT_Sys_Status.cur_set_burner_power = 0;
  
